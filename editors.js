@@ -352,6 +352,8 @@ function makeBuildFromList(r) {
   res.line.color = r.color || res.line.color;
   S.lines.push(res.line);
   const nr = { id: INF.uid(), mode: 'build', name: r.name + ' (по станциям)', line: res.line.id, path: res.path, rules: res.rules.concat(INF.clone(r.rules || [])), inserts: [], from: r.id };
+  // вежливые — там же, где были в исходном пакете
+  res.rules.forEach(x => { const pl = placesFromSource(nr, x, r); if (Object.keys(pl).length) { x.where = 'marked'; x.places = pl; } });
   S.routes.push(nr); save();
   return nr;
 }
@@ -523,26 +525,67 @@ function rulesSection(r, b, api) {
   b.append(h('h2', null, 'Регулярные объявления'));
   b.append(h('div', { class: 'dim small', style: { marginBottom: '8px' } }, 'Добавляются к объявлениям сами: «Трамвай следует в парк», «Держитесь за поручни»… Включаются и выключаются прямо в пульте.'));
   if (r.rules.length) b.append(h('div', { class: 'list' }, r.rules.map(x => h('div', { class: 'li tap', onclick: () => editRule(r, x, api) },
-    h('div', { class: 'grow' }, h('div', { style: { fontWeight: 600 } }, x.name), h('div', { class: 'tiny dim' }, AT[x.at] + ', ' + (x.pos === 'before' ? 'перед' : 'после') + ', ' + ((x.every | 0) > 1 ? 'каждая ' + x.every + '-я' : 'каждая') + ', вариантов: ' + x.variants.length)),
+    h('div', { class: 'grow' }, h('div', { style: { fontWeight: 600 } }, x.name), h('div', { class: 'tiny dim' }, (x.where === 'marked' ? 'в ' + Object.keys(x.places || {}).length + ' отмеченных местах' : AT[x.at] + ', ' + ((x.every | 0) > 1 ? 'каждое ' + x.every + '-е' : 'каждое')) + ', ' + (x.pos === 'before' ? 'перед' : 'после') + ', вариантов: ' + x.variants.length)),
     sw(x.enabled, v => { x.enabled = v; save(); PL.rebuild(); })))));
-  b.append(h('div', { class: 'btns' }, h('button', { class: 'btn sm', onclick: () => { const x = { id: INF.uid(), name: 'В парк', enabled: true, at: 'dep', pos: 'after', every: 1, offset: 0, mode: 'rotate', variants: [[]] }; r.rules.push(x); save(); editRule(r, x, api); } }, ic('add'), 'Регулярное')));
+  b.append(h('div', { class: 'btns' }, h('button', { class: 'btn sm', onclick: () => { const x = { id: INF.uid(), name: 'В парк', enabled: true, where: 'count', at: 'dep', pos: 'after', every: 1, offset: 0, mode: 'rotate', variants: [[]], places: {} }; r.rules.push(x); save(); editRule(r, x, api); } }, ic('add'), 'Регулярное')));
+}
+/** Объявления маршрута без регулярных и служебных — для выбора мест */
+function bareAnns(r, d) { return INF.buildAnnouncements(Object.assign({}, r, { rules: [], inserts: [] }), S.lines, d); }
+const normLbl = t => t.toLowerCase().replace(/→/g, ' ').replace(/^(отпр|приб)\.?/, '$1').replace(/\s+/g, ' ').trim();
+/** Расставить регулярное объявление там, где его вариант звучал в исходном маршруте-списке */
+function placesFromSource(r, x, src) {
+  const line = lineById(r.line);
+  const clipsOf = v => v.map(it => it.c || (it.p && line && line.phrases[it.p] && line.phrases[it.p].clip)).filter(Boolean);
+  const vs = x.variants.map(clipsOf);
+  const places = {};
+  INF.dirNames(r, S.lines).forEach(d => {
+    const anns = bareAnns(r, d.id);
+    (src.dirs[d.id] || []).forEach(item => {
+      const have = new Set(item.items.map(i => i.c).filter(Boolean));
+      const vi = vs.findIndex(cl => cl.length && cl.every(c => have.has(c)));
+      if (vi < 0) return;
+      const a = anns.find(a => normLbl(a.label) === normLbl(item.name));
+      if (a) places[a.k] = vi;
+    });
+  });
+  return places;
 }
 function editRule(r, x, api) {
   const line = r.mode === 'build' ? lineById(r.line) : null;
-  openSheet('Регулярное объявление', b => {
+  const src = r.from && routeById(r.from);
+  openSheet('Регулярное объявление', (b, sapi) => {
     const re = () => { save(); PL.rebuild(); };
-    const segb = (opts, val, set) => h('div', { class: 'seg', style: { margin: '6px 0' } }, Object.entries(opts).map(([k, v]) => h('button', { class: val === k ? 'on' : '', onclick: e => { set(k); re(); [...e.target.parentNode.children].forEach(c => c.classList.toggle('on', c === e.target)); } }, v)));
+    const segb = (opts, val, set, redraw) => h('div', { class: 'seg', style: { margin: '6px 0' } }, Object.entries(opts).map(([k, v]) => h('button', { class: val === k ? 'on' : '', onclick: e => { set(k); re(); if (redraw) sapi.re(); else [...e.target.parentNode.children].forEach(c => c.classList.toggle('on', c === e.target)); } }, v)));
     b.append(h('label', { class: 'f' }, h('span', null, 'Название (кнопка в пульте)'), h('input', { type: 'text', value: x.name, onchange: e => { x.name = e.target.value.trim() || x.name; re(); } })));
-    b.append(h('div', { class: 'tiny dim' }, 'Когда'), segb(AT, x.at, v => x.at = v), segb({ after: 'после объявления', before: 'перед ним' }, x.pos, v => x.pos = v));
-    b.append(h('div', { class: 'row' },
-      h('label', { class: 'f grow' }, h('span', null, 'Каждое N-е'), h('input', { type: 'number', min: 1, value: x.every || 1, onchange: e => { x.every = Math.max(1, +e.target.value | 0); re(); } })),
-      h('label', { class: 'f grow' }, h('span', null, 'Начиная с №'), h('input', { type: 'number', min: 0, value: x.offset || 0, onchange: e => { x.offset = Math.max(0, +e.target.value | 0); re(); } }))));
+    b.append(h('div', { class: 'tiny dim' }, 'Где звучит'), segb({ count: 'по счёту', marked: 'в отмеченных местах' }, x.where === 'marked' ? 'marked' : 'count', v => x.where = v, true));
+    b.append(segb({ after: 'после объявления', before: 'перед ним' }, x.pos, v => x.pos = v));
+    if (x.where !== 'marked') {
+      b.append(segb(AT, x.at, v => x.at = v));
+      b.append(h('div', { class: 'row' },
+        h('label', { class: 'f grow' }, h('span', null, 'Каждое N-е'), h('input', { type: 'number', min: 1, value: x.every || 1, onchange: e => { x.every = Math.max(1, +e.target.value | 0); re(); } })),
+        h('label', { class: 'f grow' }, h('span', null, 'Начиная с №'), h('input', { type: 'number', min: 0, value: x.offset || 0, onchange: e => { x.offset = Math.max(0, +e.target.value | 0); re(); } }))));
+    }
     b.append(h('div', { class: 'tiny dim' }, 'Если вариантов несколько'), segb({ rotate: 'по очереди', random: 'случайно' }, x.mode || 'rotate', v => x.mode = v));
-    x.variants.forEach((v, i) => b.append(h('div', { class: 'tplname' }, 'Вариант ' + (i + 1), x.variants.length > 1 ? h('button', { class: 'btn sm ghost', onclick: () => { x.variants.splice(i, 1); re(); UI.pop(); editRule(r, x, api); } }, 'убрать') : null), itemsEditor(v, { line, tokens: !!line, onChange: () => { PL.rebuild(); api.re(); } })));
-    b.append(h('div', { class: 'btns' },
-      h('button', { class: 'btn sm', onclick: () => { x.variants.push([]); re(); UI.pop(); editRule(r, x, api); } }, ic('add'), 'Вариант'),
-      h('button', { class: 'btn sm danger', onclick: () => { r.rules = r.rules.filter(y => y !== x); re(); UI.pop(); api.re(); } }, 'Удалить')));
-    api.onclose = null;
+    x.variants.forEach((v, i) => b.append(h('div', { class: 'tplname' }, 'Вариант ' + (i + 1), x.variants.length > 1 ? h('button', { class: 'btn sm ghost', onclick: () => { x.variants.splice(i, 1); re(); sapi.re(); } }, 'убрать') : null), itemsEditor(v, { line, tokens: !!line, onChange: () => { PL.rebuild(); if (api) api.re(); } })));
+    b.append(h('div', { class: 'btns' }, h('button', { class: 'btn sm', onclick: () => { x.variants.push([]); re(); sapi.re(); } }, ic('add'), 'Вариант')));
+    if (x.where === 'marked') {
+      x.places = x.places || {};
+      b.append(h('div', { class: 'tplname' }, 'Места (' + Object.keys(x.places).length + ')'));
+      b.append(h('div', { class: 'tiny dim', style: { margin: '-4px 2px 6px' } }, 'Отметь объявления, после которых (или перед которыми) звучит. Справа — какой вариант: «по очереди» или конкретный. Быстрее — долгим нажатием на объявление в пульте.'));
+      if (src) b.append(h('div', { class: 'btns' }, h('button', { class: 'btn sm', onclick: () => { x.places = placesFromSource(r, x, src); re(); sapi.re(); toast('Мест: ' + Object.keys(x.places).length); } }, '↺ Как в исходном пакете')));
+      INF.dirNames(r, S.lines).forEach(d => {
+        b.append(h('h2', null, d.short + (d.ring ? '' : ' → ' + d.title)));
+        b.append(h('div', { class: 'list' }, bareAnns(r, d.id).filter(a => a.kind !== 'svc').map(a => {
+          const on = a.k in x.places;
+          return h('div', { class: 'li', style: { minHeight: '44px', padding: '4px 12px' } },
+            h('input', { type: 'checkbox', checked: on, onchange: e => { if (e.target.checked) x.places[a.k] = -1; else delete x.places[a.k]; re(); sapi.re(); } }),
+            h('div', { class: 'grow ell', style: { opacity: on ? 1 : .7 } }, a.label),
+            on && x.variants.length > 1 ? h('select', { style: { width: 'auto', padding: '5px 8px' }, onchange: e => { x.places[a.k] = +e.target.value; re(); } },
+              h('option', { value: -1, selected: x.places[a.k] < 0 }, 'по очереди'), x.variants.map((v, i) => h('option', { value: i, selected: x.places[a.k] === i }, 'вариант ' + (i + 1)))) : null);
+        })));
+      });
+    }
+    b.append(h('div', { class: 'btns', style: { marginTop: '14px' } }, h('button', { class: 'btn sm danger', onclick: () => { r.rules = r.rules.filter(y => y !== x); re(); UI.pop(); if (api) api.re(); } }, 'Удалить правило')));
   });
 }
 

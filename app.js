@@ -1,6 +1,6 @@
 /* Информатор — ядро: хранилище, звук, пульт, импорт, банк звуков */
 'use strict';
-const APP_VERSION = '13 · 01.12.2026';
+const APP_VERSION = '14 · 01.12.2026';
 
 /* ================= DOM-помощники ================= */
 // append(null) в DOM печатает «null» — в этом приложении пустые значения просто пропускаем
@@ -448,6 +448,11 @@ function annMenu(a, i) {
     { label: '⇥ Сделать следующим', do: () => { PL.idx = i; PL.savePos(); UI.refreshPlayer(); } },
     a.kind !== 'svc' ? { label: '＋ Служебное после этого объявления…', do: () => editInsert(R, { after: a.k, dir: a.dir }) } : null,
   ];
+  // регулярные «в отмеченных местах»: поставить/убрать здесь
+  (R.rules || []).filter(x => x.where === 'marked' && a.kind !== 'svc').forEach(x => {
+    const on = x.places && a.k in x.places;
+    items.push({ label: (on ? '✕ Убрать «' : '＋ «') + x.name + (on ? '» отсюда' : '» здесь'), do: () => { x.places = x.places || {}; if (on) delete x.places[a.k]; else x.places[a.k] = -1; save(); PL.rebuild(); UI.refreshPlayer(); } });
+  });
   (R.inserts || []).filter(x => x.after === a.k).forEach(x => { const sv = svcById(x.svc); items.push({ label: '✎ Привязка: ' + (sv ? sv.label : '?'), do: () => editInsert(R, x) }); });
   if (a.ins) items.push({ label: '✎ Привязка служебного', do: () => editInsert(R, a.ins) });
   if (R.mode === 'list' && a.src) items.push({ label: a.src.off ? '✓ Включить объявление' : '⊘ Пропускать это объявление', do: () => { a.src.off = !a.src.off; save(); PL.rebuild(); UI.refreshPlayer(); } });

@@ -309,11 +309,20 @@
       const every = Math.max(1, r.every | 0 || 1);
       let n = 0, v = 0;
       anns.forEach((a, idx) => {
-        if (a.kind !== 'dep' && a.kind !== 'arr') return;
-        if (r.at !== 'both' && r.at !== a.kind) return;
-        const k = n++;
-        if ((k - (r.offset | 0)) % every !== 0 || k < (r.offset | 0)) return;
-        const variant = r.mode === 'random' ? r.variants[Math.floor(Math.random() * r.variants.length)] : r.variants[v++ % r.variants.length];
+        let variant;
+        if (r.where === 'marked') {
+          // только в отмеченных местах; у места может быть свой вариант (иначе по очереди)
+          const pl = r.places || {};
+          if (!(a.k in pl)) return;
+          const vi = pl[a.k];
+          variant = vi >= 0 && r.variants[vi] ? r.variants[vi] : r.mode === 'random' ? r.variants[Math.floor(Math.random() * r.variants.length)] : r.variants[v++ % r.variants.length];
+        } else {
+          if (a.kind !== 'dep' && a.kind !== 'arr') return;
+          if (r.at !== 'both' && r.at !== a.kind) return;
+          const k = n++;
+          if ((k - (r.offset | 0)) % every !== 0 || k < (r.offset | 0)) return;
+          variant = r.mode === 'random' ? r.variants[Math.floor(Math.random() * r.variants.length)] : r.variants[v++ % r.variants.length];
+        }
         const segs = INF.expand(variant, ctxOf(a, idx), null);
         if (!segs.length) return;
         if (r.pos === 'before') a.segs = segs.concat([{ pause: 300 }], a.segs);
