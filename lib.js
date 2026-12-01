@@ -253,7 +253,8 @@
   /** Раскрыть элементы в сегменты звука.
       ctx: {cur,next,dest,first,prev,pass, skips,stops,passes:[st], inter, dir, line} */
   // текущая станция — крайняя в линии (не маршрута)
-  const lineEnd = c => { const L = c.line && c.line.stations; return !!(L && L.length && c.cur && (L[0].id === c.cur.id || L[L.length - 1].id === c.cur.id)); };
+  // (или начало неукороченного направления — на случай, если в справочнике линии остановки стоят не по порядку)
+  const lineEnd = c => { if (c.originFull) return true; const L = c.line && c.line.stations; return !!(L && L.length && c.cur && (L[0].id === c.cur.id || L[L.length - 1].id === c.cur.id)); };
   INF.COND = {
     hasSkips: c => (c.skips || []).length > 0,
     noSkips: c => !(c.skips || []).length,
@@ -370,7 +371,7 @@
     const steps = circ ? n : n - 1;
     for (let i = 0; i < steps; i++) {
       const cur = stops[i], next = nx(i);
-      const d = mk('dep', 'Отпр. → ' + next.name, 'от ' + cur.name, T.dep, { cur, next, prev: pv(i), passes: passesAfter[i] }, eid(i));
+      const d = mk('dep', 'Отпр. → ' + next.name, 'от ' + cur.name, T.dep, { cur, next, prev: pv(i), passes: passesAfter[i], originFull: i === 0 && !circ && !trimmed }, eid(i));
       d.passes = passesAfter[i].map(s => s.name);
       // объявление о проезде: при прибытии на предыдущую остановку, а с начальной — при отправлении
       if (passAt !== 'arr' || (i === 0 && !circ)) addPass(d, passesAfter[i]);
@@ -431,9 +432,16 @@
   };
   function buildAnns(route, lines, dir) {
     if (route.mode === 'list') {
+      // метро: первое отправление направления идёт от конечной линии — там «двери закрываются»
+      // уже вшито в запись следующей станции, отдельный 00_dver не нужен
+      const nm = id => INF.clipName ? (INF.clipName(id) || '') : '';
+      const isMetro = route.dirs.some(L => L.some(a => a.items.some(x => x.c && /^00_gong/i.test(nm(x.c)))));
+      const firstDep = d => (route.dirs[d] || []).findIndex(a => /^отпр/i.test(a.name));
       const mkList = d => (route.dirs[d] || []).map((a, i) => {
         const warn = [];
-        const segs = INF.expand(a.items, { dir: d }, m => warn.push(m));
+        let segs = INF.expand(a.items, { dir: d }, m => warn.push(m));
+        if (isMetro && !route.keepDver && i === firstDep(d) && segs.some(x => x.c && !/^00_/i.test(nm(x.c))))
+          segs = segs.filter(x => !(x.c && /^00_dve/i.test(nm(x.c))));
         const kind = /^отпр/i.test(a.name) ? 'dep' : /^приб/i.test(a.name) ? (i === route.dirs[d].length - 1 ? 'last' : 'arr') : (i === route.dirs[d].length - 1 ? 'last' : 'other');
         return { k: 'l:' + (a.id || d + '.' + i), key: d + ':' + (a.id || i), label: a.name, sub: '', kind, segs, off: !!a.off, warn, src: a, dir: d };
       });

@@ -1,6 +1,6 @@
 /* Информатор — ядро: хранилище, звук, пульт, импорт, банк звуков */
 'use strict';
-const APP_VERSION = '12 · 28.11.2026';
+const APP_VERSION = '13 · 01.12.2026';
 
 /* ================= DOM-помощники ================= */
 // append(null) в DOM печатает «null» — в этом приложении пустые значения просто пропускаем
@@ -67,6 +67,7 @@ const DEF = () => ({ v: 1, packs: [], clips: {}, lines: [], routes: [], service:
 let saveT = 0;
 function save() { clearTimeout(saveT); saveT = setTimeout(() => DB.put('kv', 'state', S).catch(e => toast('Не сохранилось: ' + e.message)), 250); }
 const clip = id => S.clips[id];
+INF.clipName = id => { const c = S && S.clips[id]; return c ? INF.baseName(c.name) : ''; };
 const clipLabel = id => { const c = clip(id); return c ? INF.stem(c.name) : '???'; };
 const lineById = id => S.lines.find(l => l.id === id);
 const routeById = id => S.routes.find(r => r.id === id);
